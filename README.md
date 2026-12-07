@@ -1,6 +1,6 @@
 # Legged Tactile
 
-**Foot touch sensing for a quadruped walking on ice, glue and everything in between**, plus where plain proprioception (joint encoders + IMU) still wins.
+**Adding a sense of touch for a quadruped walking on ice, glue and everything in between**, with comparison to plain proprioception (joint encoders + IMU).
 
 *This is a re-implementation of my former, lost code.* The original tactile code and recordings are gone; what survived is in [`original_2025_configs/`](original_2025_configs) and [`media/original_2025/`](media/original_2025). Every result below comes from the new runs.
 
