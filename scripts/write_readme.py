@@ -59,70 +59,87 @@ BIB = r"""@misc{anaxolotl2026leggedtactile,
 
 readme = f"""# Legged Tactile
 
-**Foot touch sensing for a quadruped walking on ice, glue and everything in between**, plus where plain proprioception (joint encoders + IMU) still wins.
+**Can a sense of touch help a four-legged robot walk on ice, glue and everything in between?**
 
-*This is a re-implementation of my former, lost code.* The original tactile code and recordings are gone; what survived is in [`original_2025_configs/`](original_2025_configs) and [`media/original_2025/`](media/original_2025). Every result below comes from the new runs.
+I put simulated touch sensors in the feet of a Unitree A1 and compared walking policies with and without them, across seven ground frictions and a course of stairs, rocks and slopes.
 
 <img src="media/gifs/mixed_glue.gif" width="100%">
 
-A Unitree A1 PPO policy (Isaac Lab, [robot_lab](https://github.com/fan-ziqi/robot_lab)) with four simulated foot sensors: **FSR on/off**, **raw FSR resistance**, **slip** (shear force in N + slip speed) and a **vibrotactile** accelerometer. I trained six policies: proprioception only, each sensor alone, and all four together. I tested them on a mixed field of stairs, rocky steps, rough ground, slopes and flat ground, with seven foot-ground frictions from extreme ice (μ 0.01) to extra-sticky (μ 5). That is 128 robots per surface, 20 s each.
+*Left: the robot senses only its own body. Right: it also feels the ground through its feet. Both walk the same course on glue-like ground (μ = 3.0).*
 
-## Results at a glance
+> This is a re-implementation. The original tactile code and recordings were lost; what survived is in [`original_2025_configs/`](original_2025_configs) and [`media/original_2025/`](media/original_2025). Every result below comes from the new runs.
 
-- **Touch helps on everything from wet to extra-sticky ground.** On mixed terrain, all-tactile cuts velocity-tracking error by {(be - ae) / be * 100:.0f} % ({be:.2f} → {ae:.2f} m/s) and walks {(ad - bd) / bd * 100:.0f} % further ({bd:.1f} → {ad:.1f} m). On flat ground it cuts the error by {(fbe - fae) / fbe * 100:.0f} %.
-- **A binary FSR gets most of it.** FSR on/off alone: {g('fsr', 'mixed', 'mean', 'err'):.2f} m/s.
-- **On ice nothing helps much.** With μg ≈ 0.1–0.5 m/s² of available grip, no policy tracks the command.
-- **Proprioception wins when sensors die.** With dead foot sensors the all-tactile policy stands still ({g('all', 'mixed_dead', 'mean', 'dist'):.2f} m in 20 s). Noisy sensors cost nothing.
+## Why touch?
+
+A legged robot usually learns about the ground only through its own body: joint angles and speeds from the motor encoders, and orientation from an IMU. This is called proprioception. It tells the robot where its legs are, but it only hints at what is happening under each foot. Did the foot land yet? Is it sliding? Is the ground holding on to it?
+
+Those are the questions that change when the floor turns to ice or glue. A touch sensor in the foot answers them directly. So I wanted to know two things: does a learned policy actually use that information, and what happens when the sensors break?
+
+## Setup
+
+The robot is a Unitree A1 trained with PPO in Isaac Lab, using [robot_lab](https://github.com/fan-ziqi/robot_lab). Each foot can carry four kinds of sensor:
+
+- **Contact switch (FSR on/off):** one bit, "this foot is touching the ground".
+- **Pressure (FSR resistance):** the raw reading of a force-sensitive resistor, which drops as the foot pushes harder.
+- **Slip:** the sideways (shear) force on the foot and how fast the foot slides while loaded.
+- **Vibration:** an accelerometer in the foot tip, which picks up the jolt of a foot slipping or tearing free from glue.
+
+I trained six policies: one with proprioception only, one for each sensor on its own, and one with all four. I then tested each policy on a mixed course of stairs, rocky steps, rough ground, slopes and flat ground. Every surface had one of seven frictions, from extreme ice (μ = 0.01) to extra sticky (μ = 5.0). Each test ran 128 robots for 20 s. I measured how closely each robot followed the commanded velocity (tracking error, lower is better) and how far it walked.
+
+## What I found
+
+**1. Touch helps whenever the ground has some grip.** From wet floors to extra-sticky ones, the robot with all four sensors follows the command more closely and covers more ground. Averaged over the mixed course, its tracking error drops by {(be - ae) / be * 100:.0f} % ({be:.2f} → {ae:.2f} m/s) and it walks {(ad - bd) / bd * 100:.0f} % further ({bd:.1f} → {ad:.1f} m in 20 s). On flat ground the error drops by {(fbe - fae) / fbe * 100:.0f} %.
+
+**2. A simple contact switch does most of the work.** The one-bit sensor alone brings the error down to {g('fsr', 'mixed', 'mean', 'err'):.2f} m/s, most of the way to the full set of sensors. Knowing *when* a foot lands matters more than knowing exactly how hard it pushes. The vibration sensor on its own adds nothing.
+
+**3. On ice, no sensor can help.** With μ = 0.01 to 0.05, the feet can only push with about 0.1 to 0.5 m/s² of acceleration before they slide. That is too little to follow the command, whatever the robot knows. The force-based sensors even make things worse: the slip-sensor robot slows right down on ice ({g('slip', 'mixed', 'ice', 'dist'):.1f} vs {g('baseline', 'mixed', 'ice', 'dist'):.1f} m) and extreme ice ({g('slip', 'mixed', 'extreme_ice', 'dist'):.1f} vs {g('baseline', 'mixed', 'extreme_ice', 'dist'):.1f} m). It feels the slipping and plays it safe.
+
+**4. When the sensors die, touch becomes a liability.** If every foot sensor reads "no contact", every tactile policy does worse than proprioception alone, and the all-sensor robot simply stands still ({g('all', 'mixed_dead', 'mean', 'dist'):.2f} m in 20 s). The reason is in its training data: "no load on any foot" only ever happened when the robot was in the air, so it waits to land. Noisy sensors, on the other hand, cost nothing.
+
+Most tactile policies also walk faster and slip a little more as a result. Only the slip-sensor policy slips less than proprioception alone.
+
+**In short:** touch is worth adding when friction is moderate to high or changes from step to step, as long as the sensors are reliable. If they might fail, keep a proprioception-only fallback or train with sensors randomly switched off.
 
 ## Videos
 
-Mixed terrain, 32 robots per surface, 0.8 m/s forward then turning. Left: proprioception only; right: all tactile. The number is the mean distance walked in 20 s (128 robots). Green arrow = command, blue = actual velocity. MP4s are in [`media/videos/`](media/videos).
+The same mixed course at every friction, 32 robots per surface, walking forward at 0.8 m/s and then turning. In each clip, left is proprioception only and right is all four sensors. The green arrow is the command and the blue arrow is the robot's actual velocity. The numbers give the mean distance walked in 20 s (over 128 robots). Full-length MP4s are in [`media/videos/`](media/videos).
 
 | proprioception only · all tactile | |
 |---|---|
 {videos}
 
-**Dead sensors:** proprioception only · all tactile · all tactile with every foot sensor dead.
+**Dead sensors.** Left to right: proprioception only, all tactile, and all tactile with every foot sensor reading "no contact".
 
 <img src="media/gifs/mixed_dead_regular.gif" width="100%">
 
-## Results
+## Detailed results
 
 <img src="media/fig_error_vs_friction.png" width="100%">
 
-**Mixed terrain, velocity-tracking error [m/s] ↓.** **Bold** = tactile significantly better than proprioception only, ▼ = significantly worse (95 % bootstrap CI over robots).
+**Tracking error on the mixed course [m/s], lower is better.** **Bold** means the tactile policy is significantly better than proprioception only; ▼ means significantly worse (95 % bootstrap confidence interval over robots).
 
 {table('mixed', 'err', '{:.2f}')}
 
-**Mixed terrain, distance in 20 s [m] ↑**
+**Distance walked in 20 s on the mixed course [m], higher is better.**
 
 {table('mixed', 'dist', '{:.1f}')}
 
-**Sensor faults, mixed terrain** (error in m/s, mean over surfaces). Noisy = 5× noise + 10 % false readings; dead = every sensor reads "no contact".
+**Sensor faults on the mixed course** (tracking error in m/s, averaged over surfaces). *Noisy* adds 5× the sensor noise plus 10 % false readings. *Dead* makes every sensor read "no contact".
 
 {faults}
 
-Falls are rare on mixed terrain for every policy (≤ 5 % on any surface, mean ≤ 0.7 %). The flat- and rough-ground runs, foot-slip numbers and every per-surface CI are in [`results/tables.md`](results/tables.md) and [`results/summary.json`](results/summary.json).
+Falls are rare for every policy (at most 5 % on any surface, 0.7 % or less on average). Results on flat and rough ground, foot-slip numbers and every per-surface confidence interval are in [`results/tables.md`](results/tables.md) and [`results/summary.json`](results/summary.json).
 
-## When proprioception wins
+## Sensor models
 
-1. **Dead or disconnected sensors.** Every tactile policy is worse than proprioception only on every surface. All-tactile and FSR-resistance freeze. In training, "no load on any foot" only ever meant "in the air". Vibrotactile degrades least ({g('vibro', 'mixed_dead', 'mean', 'dist'):.1f} m vs {bd:.1f} m).
-2. **Ice, for the force-magnitude sensors.** The slip-sensor policy slows right down on ice ({g('slip', 'mixed', 'ice', 'dist'):.1f} vs {g('baseline', 'mixed', 'ice', 'dist'):.1f} m) and extreme ice ({g('slip', 'mixed', 'extreme_ice', 'dist'):.1f} vs {g('baseline', 'mixed', 'extreme_ice', 'dist'):.1f} m). FSR resistance is also worse on extreme ice. They play it safe and lose ground.
-3. **Foot slip.** Most tactile policies walk faster and slip more. Only the slip-sensor policy slips less than proprioception only.
-4. **The vibrotactile sensor alone** adds nothing on mixed terrain.
-
-**Rule of thumb:** use touch when friction is moderate to high or varies, and the sensors are reliable. Keep a proprioception fallback, or train with sensor dropout, if they can fail.
-
-## Sensors
-
-| sensor | per foot | model |
+| sensor | per foot | how it is simulated |
 |---|---|---|
-| FSR on/off | 1 bit | load > 3 N, 2 % bit flips |
-| FSR resistance | MΩ | FSR-402-like: open (1 MΩ) below 0.2 N, else 150 kΩ·F<sup>−0.85</sup>, ±5 % noise |
-| slip | N, m/s | shear (friction) force from PhysX friction reporting + foot speed while loaded |
-| vibrotactile | log(1+‖a‖/g) | foot-tip accelerometer, picks up stick-slip and release from glue |
+| FSR on/off | 1 bit | on when the load is above 3 N, with 2 % of bits flipped at random |
+| FSR resistance | MΩ | like an FSR-402: open circuit (1 MΩ) below 0.2 N, otherwise 150 kΩ·F<sup>−0.85</sup>, ±5 % noise |
+| slip | N, m/s | shear force from PhysX friction reporting, plus foot speed while loaded |
+| vibrotactile | log(1+‖a‖/g) | foot-tip acceleration, which spikes during stick-slip and when a foot pulls free of glue |
 
-Code: [`tactile_loco/sensors.py`](tactile_loco/sensors.py). Sensors go into both actor and critic observations. Each robot gets one surface for its whole run.
+The code is in [`tactile_loco/sensors.py`](tactile_loco/sensors.py). The sensor readings go into both the actor and the critic. Each robot keeps one surface for its whole run.
 
 ## Run it
 
@@ -136,22 +153,22 @@ bash scripts/eval_all.sh      # all evaluations, videos, tables, charts, this RE
 python scripts/evaluate.py --variant all --headless --terrain mixed [--fault dead|noisy]
 ```
 
-## Notes
+## Limitations
 
-- One training seed per policy; CIs are over robots, not training runs. The large effects are well beyond that.
-- Simulation only; the sensor models are plausible, not calibrated.
-- The proprioception-only policy has the highest *training* reward because it stayed on easier curriculum terrain (level 2.26 vs 2.40–2.71). Evaluation uses identical terrain for all.
-- Friction doesn't change under a robot mid-walk (e.g. stepping onto an ice patch). That's the next experiment.
+- Each policy was trained once, with one seed. The confidence intervals are over robots, not over training runs, though the large effects are well beyond that spread.
+- Everything is in simulation. The sensor models are plausible but not calibrated against real hardware.
+- The proprioception-only policy reaches the highest *training* reward, because its curriculum kept it on easier terrain (level 2.26 vs 2.40 to 2.71). All policies are evaluated on identical terrain.
+- Friction never changes under a robot mid-walk, for example when it steps from carpet onto an ice patch. That is the next experiment.
 
-## Acknowledgements · Citation · License
+## Acknowledgements, citation and license
 
-Built on [Isaac Sim / Isaac Lab](https://github.com/isaac-sim/IsaacLab), [robot_lab](https://github.com/fan-ziqi/robot_lab) (Ziqi Fan) and [rsl_rl](https://github.com/leggedrobotics/rsl_rl) (ETH RSL); A1 model by Unitree.
+Built on [Isaac Sim / Isaac Lab](https://github.com/isaac-sim/IsaacLab), [robot_lab](https://github.com/fan-ziqi/robot_lab) (Ziqi Fan) and [rsl_rl](https://github.com/leggedrobotics/rsl_rl) (ETH RSL). The A1 model is by Unitree.
 
 ```bibtex
 {BIB}
 ```
 
-MIT, except [`original_2025_configs/`](original_2025_configs) (derived from robot_lab, Apache-2.0).
+MIT, except [`original_2025_configs/`](original_2025_configs), which is derived from robot_lab (Apache-2.0).
 """
 open(f"{ROOT}/README.md", "w").write(readme)
 print(len(readme.splitlines()), "lines,", len(readme.split()), "words")
